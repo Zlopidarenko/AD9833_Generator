@@ -28,30 +28,79 @@ static void spi_send(uint8_t value)
     while ((SPSR & _BV(SPIF)) == 0u) { }
 }
 
-static uint8_t segment_output(uint8_t logical_pattern)
-{
-    logical_pattern &= 0x7Fu;
-    if (SEG_ACTIVE_LEVEL != 0u) return logical_pattern;
-    return (uint8_t)(~logical_pattern) & 0x7Fu;
-}
-
+/* U1 is the register nearest the MCU and controls common cathodes.
+ * Logical select bits: 0..5 = DIG0..DIG5, bit 6 = step-LED common cathode.
+ * Physical U1 mapping:
+ *   Q1=LED common, Q2=DIG0, Q3=DIG1, Q4=DIG2,
+ *   Q5=DIG5, Q6=DIG4, Q7=DIG3. Q0 unused.
+ */
 static uint8_t select_output(uint8_t logical_selects)
 {
-    logical_selects &= 0x7Fu; /* six digits + LED select */
-    if (DIGIT_ACTIVE_LEVEL != 0u) return logical_selects;
-    return (uint8_t)(~logical_selects) & 0x7Fu;
+    const uint8_t active = DIGIT_ACTIVE_LEVEL ? 1u : 0u;
+    uint8_t out = active ? 0x00u : 0xFFu; /* all outputs inactive */
+    static const uint8_t digit_q[6] = {
+        _BV(2), _BV(3), _BV(4), _BV(7), _BV(6), _BV(5)
+    };
+
+    for (uint8_t i = 0; i < 6u; ++i) {
+        if ((logical_selects & (uint8_t)(1u << i)) != 0u) {
+            if (active != 0u) out |= digit_q[i];
+            else              out &= (uint8_t)~digit_q[i];
+        }
+    }
+
+    /* U1 Q1 is the common cathode of all five step LEDs. */
+    if ((logical_selects & 0x40u) != 0u) {
+        if (active != 0u) out |= _BV(1);
+        else              out &= (uint8_t)~_BV(1);
+    }
+    return out;
+}
+
+/* U2 physical mapping:
+ * Q1=E/LED2, Q2=D/LED0, Q3=G, Q4=C,
+ * Q5=F/LED3, Q6=A/LED1, Q7=B/LED4. Q0 unused.
+ * Logical pattern bits 0..6 are A..G. LED mask bits 0..4 are LED0..LED4.
+ */
+static uint8_t segment_output(uint8_t logical_pattern)
+{
+    static const uint8_t segment_q[7] = {
+        _BV(6), _BV(7), _BV(4), _BV(2), _BV(1), _BV(5), _BV(3)
+    };
+    uint8_t out = (SEG_ACTIVE_LEVEL != 0u) ? 0x00u : 0xFFu;
+
+    for (uint8_t i = 0; i < 7u; ++i) {
+        if ((logical_pattern & (uint8_t)(1u << i)) != 0u) {
+            if (SEG_ACTIVE_LEVEL != 0u) out |= segment_q[i];
+            else                        out &= (uint8_t)~segment_q[i];
+        }
+    }
+    return out;
+}
+
+static uint8_t led_output(uint8_t logical_leds)
+{
+    /* LEDs share the segment outputs; their anodes are active HIGH. */
+    static const uint8_t led_q[5] = {
+        _BV(2), _BV(6), _BV(1), _BV(5), _BV(7)
+    };
+    uint8_t out = 0u;
+    for (uint8_t i = 0; i < 5u; ++i) {
+        if ((logical_leds & (uint8_t)(1u << i)) != 0u) out |= led_q[i];
+    }
+    return out;
 }
 
 static void write_595(uint8_t selects, uint8_t segments)
 {
-    /* OE is active LOW: disable outputs during the entire update. */
+    /* OE is active LOW: blank both registers while shifting and latching. */
     gpio_write(PIN_595_OE, 1u);
     gpio_write(PIN_595_LATCH, 0u);
 
     spi_mode_595();
-    /* First byte goes to the far register (U2), second to U1. */
+    /* Cascade order: send far register U2 first, then near register U1. */
+    spi_send(segments);
     spi_send(select_output(selects));
-    spi_send(segment_output(segments));
 
     gpio_write(PIN_595_LATCH, 1u);
     gpio_write(PIN_595_LATCH, 0u);
@@ -104,11 +153,11 @@ void display_timer_tick(void)
     slot_elapsed_ms = 0u;
 
     if (blank_display != 0u) {
-        write_595(0u, 0u);
+        write_595(0u, segment_output(0u));
     } else if (scan_phase < 6u) {
         write_595((uint8_t)(1u << scan_phase), digits[scan_phase]);
     } else {
-        write_595(0x40u, led_mask);
+        write_595(0x40u, led_output(led_mask));
     }
 
     ++scan_phase;

@@ -16,10 +16,12 @@ ifeq ($(TARGET),atmega88pa)
     MCU := atmega88pa
     AVRDUDE_PART := m88p
     DEFAULT_F_CPU := 8000000UL
+    ISP_LFUSE := 0xE2
 else ifeq ($(TARGET),atmega328p)
     MCU := atmega328p
     AVRDUDE_PART := m328p
-    DEFAULT_F_CPU := 16000000UL
+    DEFAULT_F_CPU := 8000000UL
+    ISP_LFUSE := 0xE2
 else ifeq ($(TARGET),nano)
     MCU := atmega328p
     AVRDUDE_PART := m328p
@@ -29,6 +31,9 @@ else
 endif
 
 F_CPU ?= $(DEFAULT_F_CPU)
+ifneq ($(F_CPU),$(DEFAULT_F_CPU))
+    $(error F_CPU=$(F_CPU) does not match TARGET=$(TARGET) clock ($(DEFAULT_F_CPU)))
+endif
 CC := avr-gcc
 OBJCOPY := avr-objcopy
 SIZE := avr-size
@@ -76,7 +81,8 @@ info:
 	@echo "HEX=$(HEX)"
 
 flash-isp: $(HEX)
-	$(AVRDUDE) -p $(AVRDUDE_PART) -c $(PROGRAMMER) -P $(ISP_PORT) -B 10 -U flash:w:$(HEX):i
+	@test "$(TARGET)" != "nano" || { echo "Use flash-nano for Nano; its 16 MHz clock and bootloader are preserved" >&2; exit 1; }
+	$(AVRDUDE) -p $(AVRDUDE_PART) -c $(PROGRAMMER) -P $(ISP_PORT) -B 10 -U lfuse:w:$(ISP_LFUSE):m -U flash:w:$(HEX):i
 
 flash-nano: $(HEX)
 	@test "$(TARGET)" = "nano" || { echo "Use TARGET=nano for flash-nano" >&2; exit 1; }

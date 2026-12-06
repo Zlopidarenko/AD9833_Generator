@@ -83,15 +83,22 @@
 #define PIN_POWER_HOLD             PIN_PD6  /* Nano D6  / DIP-28 pin 12 */
 
 /* --------------------------------------------------------------------------
- * Display topology
+ * Display topology — actual PCB routing
  * --------------------------------------------------------------------------
- * 595 nearest MCU (U1): Q0..Q6 = SEG_A..SEG_G, Q7 unused.
- * Far 595 (U2): Q0..Q5 = DIG1..DIG6, Q6 = LED_SELECT, Q7 unused.
- * U1 Q7S -> U2 DS. Both chips share SCK, LATCH and OE. MR is tied HIGH.
+ * U1 (nearest MCU, SER from MCU):
+ *   Q0 unused; Q1 = common cathodes of step LEDs;
+ *   Q2 = DIG0; Q3 = DIG1; Q4 = DIG2; Q5 = DIG5;
+ *   Q6 = DIG4; Q7 = DIG3; QH' -> U2 SER.
  *
- * DISPLAY_COMMON_ANODE: 0 = common cathode, 1 = common anode.
- * DIGIT_SELECT_INVERTED: 1 when external digit-select circuitry inverts logic.
- * OE is active LOW and is driven HIGH while shifting/latching new data.
+ * U2 (far register, SER from U1 QH'):
+ *   Q0 unused; Q1 = SEG_E / LED2; Q2 = SEG_D / LED0;
+ *   Q3 = SEG_G; Q4 = SEG_C; Q5 = SEG_F / LED3;
+ *   Q6 = SEG_A / LED1; Q7 = SEG_B / LED4; QH' unused.
+ *
+ * Both chips share SRCLK, RCLK and OE. SRCLR is not connected on PCB.
+ * OE is active LOW: HIGH disables outputs during shift/latch.
+ * Display is common-cathode; segment anodes are active HIGH and digit
+ * cathodes are active LOW. Step LED anodes share selected U2 outputs.
  * -------------------------------------------------------------------------- */
 #define DISPLAY_COMMON_ANODE       0u
 #define DIGIT_SELECT_INVERTED      0u
