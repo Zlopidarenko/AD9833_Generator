@@ -1,0 +1,5 @@
+build/
+src/*.o
+*.elf
+*.hex
+*.eep
