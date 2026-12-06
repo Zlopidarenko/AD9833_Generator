@@ -1,81 +1,133 @@
-# AD9833 + ATmega88 frequency generator firmware
+# AD9833 frequency generator firmware
 
-Firmware project for an ATmega88-based generator with an AD9833 DDS. The code is C11 for `avr-gcc`/`avr-libc`; it does not use Arduino or external display-driver ICs.
+Firmware for ATmega88PA-PU, standalone ATmega328P and Arduino Nano (ATmega328P).
+Written in C for `avr-gcc`/`avr-libc`. No Arduino IDE and no Arduino Core are used.
 
-## Important hardware assumptions
-
-- MCU: ATmega88 / ATmega88A / ATmega88PA with the same register/peripheral layout.
-- CPU clock: internal calibrated 8 MHz RC oscillator (`F_CPU=8000000`).
-- AD9833 module MCLK: 25 MHz by default. Verify the oscillator actually fitted to the module and change `AD9833_MCLK_HZ` in `include/config.h` if needed.
-- AD9833 uses hardware SPI: PB3/MOSI, PB5/SCK, PB2/FSYNC.
-- Battery divider: 68 kΩ from battery positive to ADC0, 10 kΩ from ADC0 to ground.
-- Battery measurement uses the internal nominal 1.1 V reference. Its tolerance is significant; calibrate `BATT_MV_NUMERATOR` in `include/config.h` against a multimeter. The divider and reference must be checked on the assembled board before relying on low-voltage shutdown.
-- STEP button is PD4, encoder A/B are PD2/PD3, POWER HOLD is PD6.
-- RESET remains enabled. Do not program the RSTDISBL fuse.
-- PB6/PB7 are used as GPIO in the default display map; therefore the MCU must use the internal RC clock, not an external crystal on PB6/PB7.
-
-## Display pin mapping
-
-All 14 display signals can be reassigned in `include/config.h`:
-
-- `PIN_SEG_A` ... `PIN_SEG_G`
-- `PIN_DIG1` ... `PIN_DIG6`
-- `PIN_LED_SELECT`
-
-The permitted GPIO set is PB0, PB1, PB4, PB6, PB7, PC1-PC5, PD0, PD1, PD5, PD7. SPI, ADC0, encoder, STEP, POWER HOLD and RESET are reserved. Compile-time assertions reject reserved pins and duplicate display assignments. The default map is only a starting point; edit it to match PCB routing.
-
-Set `DISPLAY_COMMON_ANODE` to `1` for common-anode displays or `0` for common-cathode displays. If external transistor drivers invert the digit-select polarity, adjust `DIGIT_ACTIVE_LEVEL` accordingly. The segment and digit drive levels assume the electrical interface follows these macros.
-
-## Build on Gentoo / Linux
-
-Install the AVR toolchain (package names can vary by Gentoo profile):
+## Build targets
 
 ```sh
-emerge --ask dev-embedded/avr-gcc dev-embedded/avr-libc dev-embedded/avrdude
+make                         # ATmega88PA, default 8 MHz
+make atmega88pa              # ATmega88PA-PU, ISP programming
+make atmega328p              # standalone ATmega328P, default 16 MHz
+make nano                    # Nano ATmega328P, default 16 MHz
 ```
 
-Build:
+The HEX files are created separately:
 
-```sh
-./build.sh
-```
+- `build/atmega88pa/generator.hex`
+- `build/atmega328p/generator.hex`
+- `build/nano/generator.hex`
 
-or simply:
-
-```sh
-make
-```
-
-The resulting files are `build/generator.elf` and `build/generator.hex`.
-
-In VSCode, open this directory and run **Terminal → Run Build Task** (or `Ctrl+Shift+B`).
+Clock defaults can be overridden, e.g. `make TARGET=atmega328p F_CPU=8000000UL`.
 
 ## Programming
 
-The optional `make flash` target uses USBasp and the ATmega88 device selection. Change the programmer in the Makefile if your programmer differs. Do not write fuse bytes blindly: first read the current fuses and confirm the exact ATmega88 variant and clock configuration.
+### ATmega88PA-PU and standalone ATmega328P via AVRISP mkII
 
-For an 8 MHz internal RC clock, select the internal calibrated RC oscillator with the appropriate CKSEL/SUT settings for the exact chip variant, and keep SPIEN and RSTDISBL in their enabled states. Fuse bit values are intentionally not hard-coded here because they differ in representation between programmers and should be verified against the exact MCU datasheet and board requirements.
+```sh
+make flash-isp TARGET=atmega88pa
+make flash-isp TARGET=atmega328p
+```
 
-## Firmware behavior implemented
+The programmer is `avrispmkII`, USB port is `usb`, and the ISP clock is set to 10 kHz (`-B 10`). Override with `PROGRAMMER=... ISP_PORT=...` if necessary.
 
-- Output frequency 10 Hz ... 999999 Hz; default 1000 Hz.
+### Arduino Nano through its bootloader
+
+```sh
+make flash-nano PORT=/dev/ttyUSB0 BAUD=115200
+```
+
+Some older Nano bootloaders use 57600 baud:
+
+```sh
+make flash-nano PORT=/dev/ttyUSB0 BAUD=57600
+```
+
+The Nano build is still plain AVR C. The bootloader is used only for uploading.
+
+## Clock assumptions
+
+- ATmega88PA target defaults to 8 MHz. The actual fuse configuration must select a clock source and divider that produce 8 MHz.
+- ATmega328P and Nano targets default to 16 MHz. For a standalone chip using the internal 8 MHz RC oscillator, build with `F_CPU=8000000UL` and configure fuses accordingly.
+- Do not write fuse bytes without reading the existing values and checking the exact clock hardware.
+
+## Display: two cascaded 74HC595
+
+The 74HC595 nearest the MCU (U1):
+
+| Output | Signal |
+|---|---|
+| Q0..Q6 | SEG_A..SEG_G |
+| Q7 | unused |
+
+The far 74HC595 (U2):
+
+| Output | Signal |
+|---|---|
+| Q0..Q5 | DIG1..DIG6 |
+| Q6 | LED_SELECT |
+| Q7 | unused |
+
+Connections:
+
+- MCU MOSI -> U1 DS
+- U1 Q7S -> U2 DS
+- MCU SCK -> both SHCP/SRCLK
+- MCU LATCH -> both STCP/RCLK
+- MCU OE -> both OE pins (active LOW)
+- Both MR pins tied HIGH
+- Common ground and supply
+
+The firmware sends the U2 byte first, then the U1 byte. Each update disables the outputs by setting OE HIGH, shifts 16 bits, pulses LATCH, and enables outputs by setting OE LOW. This prevents intermediate shift-register data from appearing on the display.
+
+### Display configuration (`include/config.h`)
+
+```c
+#define DISPLAY_COMMON_ANODE  0u  /* 0 = common cathode, 1 = common anode */
+#define DIGIT_SELECT_INVERTED 0u  /* 1 = digit-select signal is inverted externally */
+#define DISPLAY_SLOT_MS       1u  /* duration of one digit/LED phase */
+```
+
+The segment polarity is derived from common-anode/common-cathode selection. Digit-select polarity is derived from the display type and can then be inverted independently with `DIGIT_SELECT_INVERTED`.
+
+There are seven scan phases: six digits and one LED phase. At 1 ms per phase the full frame is 7 ms (about 143 Hz). At 2 ms it is 14 ms (about 71 Hz). 5 ms is not recommended because the frame rate falls to about 29 Hz. Increasing the slot duration does not increase the multiplex duty ratio; it only lowers the refresh rate.
+
+### MCU pin mapping
+
+| Function | AVR port | Arduino Nano pin |
+|---|---|---|
+| AD9833 FSYNC | PB2 | D10 |
+| MOSI (AD9833 + 595 chain) | PB3 | D11 |
+| SCK (AD9833 + 595 chain) | PB5 | D13 |
+| 595 LATCH | PB1 | D9 |
+| 595 OE (active LOW) | PB0 | D8 |
+| Battery ADC | PC0 / ADC0 | A0 |
+| Encoder A | PD2 / INT0 | D2 |
+| Encoder B | PD3 / INT1 | D3 |
+| STEP button | PD4 | D4 |
+| POWER HOLD | PD6 | D6 |
+
+AD9833 and 74HC595 share MOSI/SCK but use different chip-control signals. The firmware changes SPI mode for each device: mode 2 for AD9833 and mode 0 for 74HC595. SPI access is protected against ISR interleaving.
+
+## Existing firmware behavior
+
+- AD9833 output: 10 Hz ... 999999 Hz; default 1000 Hz.
 - Encoder steps: 1, 20, 100, 1000, 10000 Hz; default 100 Hz.
-- Six multiplexed frequency digits and a seventh multiplex phase for five step LEDs.
+- Six frequency digits plus five step LEDs, with a separate LED scan phase.
 - STEP short press cycles the step. In normal mode a 1-<3 s press opens sweep setup; a press of 3 s or longer requests power-off.
 - Sweep setup pages: low limit, high limit, one-way traversal time (100 ... 5000 ms in 100 ms increments). Setup times out after 10 s without activity.
-- Sweep is triangular; the DDS is updated from the 1 ms timebase. The display holds the last endpoint while sweeping and shows the instantaneous frequency while paused. A short press pauses/resumes; a 2 s press exits sweep mode.
-- Battery reading begins 500 ms after startup, is averaged over 10 samples, then updated every 10 s. The voltage is displayed during the first 3 s after power-up.
+- Sweep is triangular; DDS is updated from the 1 ms timebase. The display holds the last endpoint while sweeping and shows instantaneous frequency while paused. A short press pauses/resumes; a 2 s press exits sweep mode.
+- Battery reading begins 500 ms after startup, is averaged over 10 samples, then updated every 10 s. Battery voltage is displayed during the first 3 s after power-up.
 - At <=6.6 V the five step LEDs flash for 1 s every 60 s; at <=6.3 V they flash for 1 s every 10 s; at <=6.0 V POWER HOLD is driven low.
 
-## Calibration and first power-up checklist
+## Hardware checks before first power-up
 
-1. Before inserting the MCU or enabling the power latch, verify the display common type and all pin assignments against the schematic.
-2. Confirm AD9833 MCLK and set `AD9833_MCLK_HZ` accurately; DDS frequency accuracy follows this clock.
-3. Verify the battery divider voltage at ADC0 at 8.4 V battery input; it must remain below the internal reference under worst-case resistor/reference tolerances.
-4. Measure actual battery voltage and displayed millivolts, then adjust `BATT_MV_NUMERATOR` in `config.h` and rebuild.
-5. Test the 6.6/6.3/6.0 V thresholds using a current-limited bench supply before connecting the battery pack.
-6. Verify POWER HOLD polarity against the actual latch circuit. Firmware drives PD6 high to hold power and low to turn it off.
+1. Confirm the two 74HC595s are cascaded in the order described above and that OE is common and active LOW.
+2. Confirm display common type and whether digit-select circuitry inverts the signal; set the two configuration macros accordingly.
+3. Check LED current and 74HC595 per-output and total-package current limits. In particular, a digit-select output carries the sum of all simultaneously lit segment currents for that digit.
+4. Confirm AD9833 module MCLK and set `AD9833_MCLK_HZ` accurately.
+5. Verify battery divider voltage at ADC0 and calibrate `BATT_MV_NUMERATOR` against a multimeter.
+6. Verify POWER HOLD polarity against the actual power-latch circuit.
+7. Read and verify MCU fuses before programming. Firmware does not configure fuses.
 
-## Current limitations to verify on the actual board
-
-This is a first complete firmware baseline based on the agreed functional specification. The display's electrical polarity and any transistor inversion, encoder direction, AD9833 module clock, battery calibration, and power-latch polarity are board-dependent and must be checked on hardware. The project has not been validated on your specific PCB.
+This firmware has been ported at source level, but has not yet been compiled with the user's AVR toolchain or tested on the physical board.

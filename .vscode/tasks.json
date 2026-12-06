@@ -2,17 +2,35 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Build AVR firmware",
+      "label": "Build: ATmega88PA",
       "type": "shell",
       "command": "make",
+      "args": ["TARGET=atmega88pa", "all"],
       "options": { "cwd": "${workspaceFolder}" },
       "group": { "kind": "build", "isDefault": true },
       "problemMatcher": ["$gcc"]
     },
     {
+      "label": "Build: ATmega328P (ISP)",
+      "type": "shell",
+      "command": "make",
+      "args": ["TARGET=atmega328p", "all"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "Build: Arduino Nano",
+      "type": "shell",
+      "command": "make",
+      "args": ["TARGET=nano", "all"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$gcc"]
+    },
+    {
       "label": "Clean AVR firmware",
       "type": "shell",
-      "command": "make clean",
+      "command": "make",
+      "args": ["clean"],
       "options": { "cwd": "${workspaceFolder}" },
       "problemMatcher": []
     }

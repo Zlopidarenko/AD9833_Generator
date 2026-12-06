@@ -65,7 +65,7 @@ static inline uint32_t millis_now(void) {
 static void timer_init(void) {
     TCCR0A = _BV(WGM01);
     TCCR0B = _BV(CS01) | _BV(CS00); /* /64 */
-    OCR0A = 124;                    /* 1 kHz at 8 MHz */
+    OCR0A = (uint8_t)((F_CPU / 64UL / 1000UL) - 1UL); /* 1 kHz for 8/16 MHz */
     TIMSK0 = _BV(OCIE0A);
 }
 
@@ -101,7 +101,7 @@ static int16_t take_encoder_delta(void) {
 
 static uint16_t adc_read_battery(void) {
     ADMUX = _BV(REFS1) | _BV(REFS0) | 0; /* internal 1.1 V reference, ADC0 */
-    ADCSRA = _BV(ADEN) | _BV(ADPS2) | _BV(ADPS1); /* prescaler 64 */
+    ADCSRA = _BV(ADEN) | _BV(ADPS2) | _BV(ADPS1) | _BV(ADPS0); /* prescaler 128: 62.5/125 kHz */
     _delay_ms(2); /* reference settling */
     ADCSRA |= _BV(ADSC);
     while (ADCSRA & _BV(ADSC)) { }
